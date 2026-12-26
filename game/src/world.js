@@ -154,8 +154,9 @@ export class World {
         const biome = this.terrain[r][c];
         const wx = c * CELL + rng() * CELL, wy = r * CELL + rng() * CELL;
         const f = rng();
-        if (biome === 'forest' && f < 0.75) trees.push({ x: wx, y: wy, s: 0.8 + rng() * 0.5 });
-        else if (biome === 'grass' && f < 0.1) trees.push({ x: wx, y: wy, s: 0.7 + rng() * 0.4 });
+        if (biome === 'forest' && f < 0.75) trees.push({ x: wx, y: wy, s: 0.8 + rng() * 0.5, kind: rng() < 0.25 ? 'pine' : 'round' });
+        else if (biome === 'grass' && f < 0.1) trees.push({ x: wx, y: wy, s: 0.7 + rng() * 0.4, kind: 'round' });
+        else if (biome === 'sand' && f >= 0.05 && f < 0.11) trees.push({ x: wx, y: wy, s: 0.7 + rng() * 0.4, kind: 'palm' });
         else if (biome === 'mountain' && f < 0.2) rocks.push({ x: wx, y: wy, s: 0.6 + rng() * 0.8 });
         else if (biome === 'sand' && f < 0.05) rocks.push({ x: wx, y: wy, s: 0.4 + rng() * 0.4 });
         else if (biome === 'snow' && f < 0.12) rocks.push({ x: wx, y: wy, s: 0.5 + rng() * 0.5 });

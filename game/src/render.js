@@ -8,6 +8,15 @@ import { CELL, COLS, ROWS, LANDMARKS } from './world.js';
 import { NPCS } from './world.js';
 import { npcName, landmarkName } from './quests.js';
 
+/** Soft ellipse shadow under standing objects — cheap grounded depth. */
+function shadow(ctx, x, y, rx, ry, a = 0.16) {
+  ctx.fillStyle = `rgba(30,40,60,${a})`;
+  ctx.beginPath();
+  ctx.ellipse(x, y + 3, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
 export const SCREEN_MAP = 'map';
@@ -23,6 +32,18 @@ const BIOME_FILL2 = {
   grass: '#9cc978', forest: '#5a9d56', sand: '#f0dc9e', city: '#d5cdbd',
   mountain: '#b6b0a8', snow: '#f8fbfd', water: '#5fa9d8',
 };
+
+/** A third tone per biome: deterministic per-cell jitter so big fields never look flat. */
+const BIOME_FILL3 = {
+  grass: '#a9d489', forest: '#68ad61', sand: '#f6e5b4', city: '#e0d8c9',
+  mountain: '#c2bcB4', snow: '#ffffff', water: '#6fb6e0',
+};
+
+function fillFor(b, c, r) {
+  const m = (c * 13 + r * 7) % 5;
+  if (m === 0) return BIOME_FILL3[b];
+  return (c + r) % 2 === 0 ? BIOME_FILL[b] : BIOME_FILL2[b];
+}
 
 export class Renderer {
   constructor(canvas) {
@@ -46,7 +67,12 @@ export class Renderer {
     this.time += dt;
     const ctx = this.ctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = C.waterDeep;
+    // Depth-graded sea: darker toward the horizon (top), lighter near the viewer.
+    const sea = ctx.createLinearGradient(0, 0, 0, this.canvas.height);
+    sea.addColorStop(0, '#1d4f78');
+    sea.addColorStop(0.55, C.waterDeep);
+    sea.addColorStop(1, '#3f83b4');
+    ctx.fillStyle = sea;
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
     const cam = state.camera;
     const s = this.scale;
@@ -64,20 +90,46 @@ export class Renderer {
     for (let r = r0; r <= r1; r++) {
       for (let c = c0; c <= c1; c++) {
         const b = state.world.terrain[r][c];
-        ctx.fillStyle = (c + r) % 2 === 0 ? BIOME_FILL[b] : BIOME_FILL2[b];
+        ctx.fillStyle = fillFor(b, c, r);
         ctx.fillRect(c * CELL, r * CELL, CELL + 1, CELL + 1);
         if (b === 'water') {
-          // Cheap wave crease lines on some cells.
-          if ((c * 7 + r * 13) % 9 === 0) {
-            ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-            ctx.lineWidth = 2;
-            const ph = (this.time * 30 + (c + r) * 5) % CELL;
+          // Layered animated wave crease lines: two frequencies glinting on the sea.
+          const w1 = (c * 7 + r * 13) % 9 === 0, w2 = (c * 11 + r * 5) % 13 === 0;
+          if (w1 || w2) {
+            ctx.lineWidth = w1 ? 2 : 1.5;
+            ctx.strokeStyle = w1 ? 'rgba(255,255,255,0.42)' : 'rgba(255,255,255,0.24)';
+            const ph = (this.time * (w1 ? 30 : 18) + (c * 5 + r * 9)) % CELL;
             ctx.beginPath();
             ctx.moveTo(c * CELL, r * CELL + ph);
-            ctx.quadraticCurveTo(c * CELL + CELL / 2, r * CELL + ph - 6, c * CELL + CELL, r * CELL + ph);
+            ctx.quadraticCurveTo(c * CELL + CELL / 2, r * CELL + ph - (w1 ? 6 : 4), c * CELL + CELL, r * CELL + ph);
             ctx.stroke();
           }
+          // Sun glints: tiny bright dashes shimmering in the water.
+          if ((c * 17 + r * 29) % 23 === 0) {
+            const tw = 0.35 + 0.3 * Math.sin(this.time * 3 + c + r);
+            ctx.fillStyle = `rgba(255,240,200,${tw.toFixed(2)})`;
+            ctx.fillRect(c * CELL + CELL * 0.35, r * CELL + CELL * 0.5, 7, 2.5);
+          }
         }
+      }
+    }
+    // Shoreline foam: a soft light rim on water cells touching land — makes the coast read.
+    for (let r = Math.max(0, r0 - 1); r <= Math.min(ROWS - 1, r1 + 1); r++) {
+      for (let c = Math.max(0, c0 - 1); c <= Math.min(COLS - 1, c1 + 1); c++) {
+        if (state.world.terrain[r][c] !== 'water') continue;
+        const land = (dr, dc) => {
+          const rr = r + dr, cc = c + dc;
+          if (rr < 0 || cc < 0 || rr >= ROWS || cc >= COLS) return false;
+          const b = state.world.terrain[rr][cc];
+          return b !== 'water' && b !== undefined;
+        };
+        const foam = 'rgba(255,255,255,0.30)';
+        ctx.fillStyle = foam;
+        const x = c * CELL, y = r * CELL;
+        if (land(0, -1)) ctx.fillRect(x, y, 5, CELL);
+        if (land(0, 1)) ctx.fillRect(x + CELL - 5, y, 5, CELL);
+        if (land(-1, 0)) ctx.fillRect(x, y, CELL, 5);
+        if (land(1, 0)) ctx.fillRect(x, y + CELL - 5, CELL, 5);
       }
     }
     // Decorations, sorted with entities by y below.
@@ -92,11 +144,106 @@ export class Renderer {
     drawables.push({ y: state.player.y, kind: 'player', o: state.player });
     drawables.sort((a, b) => a.y - b.y);
     for (const d of drawables) this['draw_' + d.kind](d.o, state);
+    this.drawShoreGlow(state);
+    this.drawAmbient(state);
     this.drawDayNight(state);
+  }
+
+  /** Soft distance fog toward the horizon edge + a warm rim around the island shore. */
+  drawShoreGlow(state) {
+    const ctx = this.ctx, cam = state.camera;
+    // Fog band: translucent wash at the top of the viewport (distant), paper-toned.
+    const g = ctx.createLinearGradient(0, cam.y - 40, 0, cam.y + FIELD.height * 0.55);
+    g.addColorStop(0, 'rgba(251,247,238,0.30)');
+    g.addColorStop(1, 'rgba(251,247,238,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(cam.x - 10, cam.y - 40, FIELD.width + 20, FIELD.height * 0.6 + 50);
+  }
+
+  /** Ambient life: drifting clouds (above), floating light motes + birds (world space). */
+  drawAmbient(state) {
+    const ctx = this.ctx, cam = state.camera, t = this.time;
+    // Clouds: slow parallax paper shapes across the sky-space above the world.
+    for (let i = 0; i < 7; i++) {
+      const seed = i * 137.5;
+      const cx = ((seed * 7 + t * 9) % (WORLD.width + 600)) - 300;
+      const cy = 120 + ((seed * 3) % 900);
+      if (cx < cam.x - 260 || cx > cam.x + FIELD.width + 260) continue;
+      const w = 180 + (seed % 130), h = 44 + (seed % 22);
+      ctx.fillStyle = 'rgba(255,255,255,0.42)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, w * 0.5, h * 0.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx - w * 0.3, cy + h * 0.15, w * 0.32, h * 0.42, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + w * 0.32, cy + h * 0.12, w * 0.3, h * 0.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Light motes drifting up, golden-hour dust.
+    for (let i = 0; i < 26; i++) {
+      const px = cam.x + ((i * 613.7) % FIELD.width);
+      const py = cam.y + ((i * 419.3 + t * 22) % FIELD.height);
+      const a = 0.10 + 0.10 * Math.sin(t * 1.7 + i);
+      ctx.fillStyle = `rgba(255,235,180,${a.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Birds: small V flocks crossing occasionally.
+    for (let i = 0; i < 5; i++) {
+      const bx = ((i * 811 + t * 42) % (WORLD.width + 800)) - 400;
+      const by = 200 + (i * 173) % 700;
+      if (bx < cam.x - 60 || bx > cam.x + FIELD.width + 60) continue;
+      const flap = Math.sin(t * 6 + i * 2) * 4;
+      ctx.strokeStyle = 'rgba(43,43,51,0.55)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(bx - 9, by + flap);
+      ctx.lineTo(bx, by);
+      ctx.lineTo(bx + 9, by + flap);
+      ctx.stroke();
+    }
   }
 
   draw_tree(t) {
     const ctx = this.ctx, s = 26 * t.s;
+    shadow(ctx, t.x, t.y, s * 0.5, s * 0.16);
+    if (t.kind === 'palm') {
+      // Palm: curved trunk with fan fronds — desert/beach variety.
+      ctx.strokeStyle = '#8a6232'; ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(t.x, t.y);
+      ctx.quadraticCurveTo(t.x + 6, t.y - s * 0.5, t.x + 9, t.y - s * 0.85);
+      ctx.stroke();
+      ctx.strokeStyle = '#3f9a4c'; ctx.lineWidth = 3.5;
+      for (const ang of [-2.5, -1.4, -0.4, 0.6, 1.6]) {
+        ctx.beginPath();
+        ctx.moveTo(t.x + 9, t.y - s * 0.85);
+        ctx.quadraticCurveTo(
+          t.x + 9 + Math.cos(ang) * s * 0.42, t.y - s * 0.85 + Math.sin(ang) * s * 0.3 - 4,
+          t.x + 9 + Math.cos(ang) * s * 0.62, t.y - s * 0.85 + Math.sin(ang) * s * 0.5 + 6);
+        ctx.stroke();
+      }
+      return;
+    }
+    if (t.kind === 'pine') {
+      // Tall alpine pine: three stacked tiers, darker.
+      ctx.fillStyle = '#6b4a2f';
+      ctx.fillRect(t.x - 3, t.y - s * 0.5, 6, s * 0.55);
+      for (const [y0, w] of [[-s * 1.5, 0.4], [-s * 1.05, 0.52], [-s * 0.62, 0.62]]) {
+        ctx.fillStyle = '#2f6b33';
+        ctx.beginPath();
+        ctx.moveTo(t.x, y0);
+        ctx.lineTo(t.x + s * w, y0 + s * 0.5);
+        ctx.lineTo(t.x - s * w, y0 + s * 0.5);
+        ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#3f7d42';
+        ctx.beginPath();
+        ctx.moveTo(t.x, y0);
+        ctx.lineTo(t.x + s * w * 0.4, y0 + s * 0.5);
+        ctx.lineTo(t.x - s * w * 0.25, y0 + s * 0.5);
+        ctx.closePath(); ctx.fill();
+      }
+      return;
+    }
     ctx.fillStyle = '#6b4a2f';
     ctx.fillRect(t.x - 3, t.y - s * 0.5, 6, s * 0.55);
     ctx.fillStyle = '#3f7a3c';
@@ -115,6 +262,7 @@ export class Renderer {
 
   draw_rock(r) {
     const ctx = this.ctx, s = 14 * r.s;
+    shadow(ctx, r.x, r.y, s * 0.9, s * 0.3);
     ctx.fillStyle = '#8d867d';
     ctx.beginPath();
     ctx.moveTo(r.x, r.y - s); ctx.lineTo(r.x + s, r.y);
@@ -127,6 +275,7 @@ export class Renderer {
 
   draw_house(h) {
     const ctx = this.ctx;
+    shadow(ctx, h.x, h.y + 4, h.w * 0.62, h.h * 0.22);
     ctx.fillStyle = '#e9e2d2';
     ctx.fillRect(h.x - h.w / 2, h.y - h.h, h.w, h.h);
     ctx.fillStyle = C.accent;
@@ -145,18 +294,31 @@ export class Renderer {
     ctx.save();
     ctx.translate(lm.x, lm.y);
     switch (lm.kind) {
-      case 'tower': { // Foldspire: a tall folded spire
+      case 'tower': { // Foldspire: a tall folded spire with a drifting beacon beam
+        shadow(ctx, 0, 6, 60, 18, 0.2);
         ctx.fillStyle = '#f5efe2';
         ctx.beginPath();
-        ctx.moveTo(0, -170); ctx.lineTo(34, -120); ctx.lineTo(22, 0);
-        ctx.lineTo(-22, 0); ctx.lineTo(-34, -120); ctx.closePath(); ctx.fill();
+        ctx.moveTo(0, -320); ctx.lineTo(40, -240); ctx.lineTo(26, 0);
+        ctx.lineTo(-26, 0); ctx.lineTo(-40, -240); ctx.closePath(); ctx.fill();
         ctx.fillStyle = '#ddd3bd';
-        ctx.beginPath(); ctx.moveTo(0, -170); ctx.lineTo(34, -120); ctx.lineTo(0, -110); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(0, -320); ctx.lineTo(40, -240); ctx.lineTo(0, -228); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#cfc4aa';
+        ctx.beginPath(); ctx.moveTo(-26, -120); ctx.lineTo(26, -120); ctx.lineTo(26, -110); ctx.lineTo(-26, -110); ctx.closePath(); ctx.fill();
         ctx.fillStyle = C.accent;
-        ctx.beginPath(); ctx.moveTo(0, -196); ctx.lineTo(10, -170); ctx.lineTo(-10, -170); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(0, -356); ctx.lineTo(13, -320); ctx.lineTo(-13, -320); ctx.closePath(); ctx.fill();
+        // Beacon glow at the crown + a faint vertical light shaft.
+        const pulse = 0.35 + 0.2 * Math.sin(this.time * 2.2);
+        const beam = ctx.createLinearGradient(0, -330, 0, 60);
+        beam.addColorStop(0, `rgba(255,214,120,${(pulse * 0.5).toFixed(2)})`);
+        beam.addColorStop(1, 'rgba(255,214,120,0)');
+        ctx.fillStyle = beam;
+        ctx.fillRect(-9, -330, 18, 390);
+        ctx.fillStyle = `rgba(255,224,150,${pulse.toFixed(2)})`;
+        ctx.beginPath(); ctx.arc(0, -326, 10, 0, Math.PI * 2); ctx.fill();
         break;
       }
       case 'monument': { // Crane Monument: a giant origami crane
+        shadow(ctx, 0, 6, 100, 22, 0.2);
         ctx.fillStyle = '#fdf6e5';
         ctx.beginPath();
         ctx.moveTo(-90, 0); ctx.lineTo(-10, -40); ctx.lineTo(20, -110);
@@ -176,12 +338,26 @@ export class Renderer {
         break;
       }
       case 'lighthouse': {
+        shadow(ctx, 0, 6, 30, 10, 0.18);
         ctx.fillStyle = '#fbf7ee';
         ctx.fillRect(-16, -120, 32, 120);
         ctx.fillStyle = C.accent;
         ctx.fillRect(-16, -120, 32, 26); ctx.fillRect(-16, -68, 32, 26);
         ctx.fillStyle = C.gold;
         ctx.beginPath(); ctx.arc(0, -132, 14, 0, Math.PI * 2); ctx.fill();
+        // Rotating light sweep across the water when visited quest lit it.
+        if (state.quests.visited.has(lm.id)) {
+          ctx.save();
+          ctx.rotate(Math.sin(this.time * 0.9) * 0.6);
+          const sweep = ctx.createLinearGradient(0, -132, 260, -132);
+          sweep.addColorStop(0, 'rgba(255,236,170,0.35)');
+          sweep.addColorStop(1, 'rgba(255,236,170,0)');
+          ctx.fillStyle = sweep;
+          ctx.beginPath();
+          ctx.moveTo(0, -132); ctx.lineTo(280, -132 - 46); ctx.lineTo(280, -132 + 46);
+          ctx.closePath(); ctx.fill();
+          ctx.restore();
+        }
         break;
       }
       case 'shrine': {
@@ -218,6 +394,7 @@ export class Renderer {
     const ctx = this.ctx;
     ctx.save();
     ctx.translate(n.x, n.y);
+    shadow(ctx, 0, 4, 15, 5, 0.14);
     // A folded paper figure: triangle body, circle head, bobbing.
     const bob = Math.sin(this.time * 2 + n.x) * 2;
     ctx.fillStyle = '#7a6cc8';
@@ -237,6 +414,7 @@ export class Renderer {
     if (v.riding) return; // the player sprite stands in for it while ridden
     const ctx = this.ctx;
     ctx.save(); ctx.translate(v.x, v.y);
+    shadow(ctx, 0, 6, 36, 10, 0.16);
     if (v.id === 'car') {
       ctx.fillStyle = C.accent;
       ctx.fillRect(-30, -16, 60, 18);
@@ -259,7 +437,8 @@ export class Renderer {
     const ctx = this.ctx;
     ctx.save();
     ctx.translate(p.x, p.y);
-    if (p.mode === 'boat') { this.draw_boatRider(); ctx.restore(); return; }
+    shadow(ctx, 0, 4, p.mode === 'foot' ? 14 : 34, p.mode === 'foot' ? 5 : 10, 0.16);
+    if (p.mode === 'boat') { this.drawWake(p); this.draw_boatRider(); ctx.restore(); return; }
     const bob = Math.sin(p.walkPhase * Math.PI * 2) * 2.5;
     const step = Math.sin(p.walkPhase * Math.PI * 2) * 6;
     if (p.mode === 'car') {
@@ -290,6 +469,30 @@ export class Renderer {
     ctx.beginPath(); ctx.moveTo(0, -44 + bob); ctx.lineTo(9, -54 + bob); ctx.stroke();
     ctx.fillStyle = C.ink;
     ctx.beginPath(); ctx.arc(8, -53 + bob, 1.8, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  /** Boat wake: V-shaped foam trail behind the moving boat, fading with distance. */
+  drawWake(p) {
+    const ctx = this.ctx;
+    const speed = p.speedNow;
+    if (speed < 10) return;
+    const len = Math.min(140, speed * 0.5);
+    ctx.save();
+    ctx.rotate(Math.atan2(0, p.facing)); // keep wake behind along travel direction (x axis)
+    for (let i = 0; i < 3; i++) {
+      const d = len * (0.35 + i * 0.32);
+      const spread = 10 + d * 0.35;
+      const a = 0.4 - i * 0.11;
+      ctx.strokeStyle = `rgba(255,255,255,${a.toFixed(2)})`;
+      ctx.lineWidth = 4 - i;
+      ctx.beginPath();
+      ctx.moveTo(-d - 24, -spread * 0.4);
+      ctx.lineTo(-d - 24 - 10, -spread);
+      ctx.moveTo(-d - 24, spread * 0.4);
+      ctx.lineTo(-d - 24 - 10, spread);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -557,7 +760,22 @@ export class Renderer {
     ctx.fillText('Press ENTER to keep exploring the isles.', FIELD.width / 2, 560);
   }
 
-  endFrame() { this.ctx.restore(); }
+  endFrame() {
+    const ctx = this.ctx;
+    ctx.restore(); // pop the camera transform saved in beginFrame
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const w = this.canvas.width, h = this.canvas.height;
+    // Warm/saturate grade: a very light amber wash keeps the paper golden-hour feel.
+    ctx.fillStyle = 'rgba(255,190,110,0.05)';
+    ctx.fillRect(0, 0, w, h);
+    // Vignette: soft dark edges pull the eye to the centre of the scene.
+    const vg = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.42, w / 2, h / 2, Math.max(w, h) * 0.72);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, 'rgba(20,16,40,0.26)');
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
 }
 
 function inView(x, y, cam) {
