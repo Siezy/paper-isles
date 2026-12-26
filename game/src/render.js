@@ -146,7 +146,42 @@ export class Renderer {
     for (const d of drawables) this['draw_' + d.kind](d.o, state);
     this.drawShoreGlow(state);
     this.drawAmbient(state);
+    this.drawWeather(state);
     this.drawDayNight(state);
+  }
+
+  /** Weather overlay: grey wash when cloudy, slate wash + falling streaks when raining. */
+  drawWeather(state) {
+    const ctx = this.ctx, cam = state.camera;
+    if (state.weather === 'cloudy') {
+      ctx.fillStyle = 'rgba(120,130,150,0.16)';
+      ctx.fillRect(cam.x - 10, cam.y - 10, FIELD.width + 20, FIELD.height + 20);
+    } else if (state.weather === 'rain') {
+      ctx.fillStyle = 'rgba(90,105,130,0.26)';
+      ctx.fillRect(cam.x - 10, cam.y - 10, FIELD.width + 20, FIELD.height + 20);
+      // Rain streaks: pooled, respawned in camera space, angled by a fixed slant.
+      while (state.rainDrops.length < 130) {
+        state.rainDrops.push({
+          x: cam.x + Math.random() * FIELD.width,
+          y: cam.y + Math.random() * FIELD.height,
+          v: 420 + Math.random() * 220,
+        });
+      }
+      ctx.strokeStyle = 'rgba(220,235,255,0.5)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (const d of state.rainDrops) {
+        d.y += d.v * (1 / 60);
+        d.x += d.v * 0.12 * (1 / 60);
+        if (d.y > cam.y + FIELD.height + 20 || d.x > cam.x + FIELD.width + 20) {
+          d.x = cam.x + Math.random() * FIELD.width;
+          d.y = cam.y - 30;
+        }
+        ctx.moveTo(d.x, d.y);
+        ctx.lineTo(d.x - 3, d.y + 16);
+      }
+      ctx.stroke();
+    }
   }
 
   /** Soft distance fog toward the horizon edge + a warm rim around the island shore. */

@@ -38,6 +38,9 @@ export const LANDMARK_RANGE = 90;
 /** Day/night: a full cycle takes this many seconds of play; drawn as a cheap colour tint. */
 export const DAY_LENGTH = 150;
 
+/** Weather cycle: the state shifts through 'clear' -> 'cloudy' -> 'rain', then back. */
+export const WEATHER_INTERVAL = 45;
+
 export const PALETTE = {
   sky: '#8ecae6',
   water: '#4f9dd0',

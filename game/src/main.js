@@ -3,7 +3,7 @@
 // screenshot scenes behind ?shot=... for deterministic captures. Screens: title -> play
 // (with map overlay) -> victory when every quest is done.
 
-import { FIELD, STEP, INTERACT_RANGE, LANDMARK_RANGE, DAY_LENGTH } from './config.js';
+import { FIELD, STEP, INTERACT_RANGE, LANDMARK_RANGE, DAY_LENGTH, WEATHER_INTERVAL } from './config.js';
 import { World, NPCS, LANDMARKS } from './world.js';
 import { Player } from './player.js';
 import { makeVehicles } from './vehicles.js';
@@ -30,6 +30,10 @@ export class Game {
     this.prompt = '';
     this.promptAction = null;
     this.walkBlip = 0;
+    // Weather: cycles clear -> cloudy -> rain -> clear; drawn as tint + rain streaks.
+    this.weather = 'clear';
+    this.weatherTimer = WEATHER_INTERVAL;
+    this.rainDrops = [];
     this.centerCamera();
     this.renderer.resize();
     window.addEventListener('resize', () => this.renderer.resize());
@@ -64,6 +68,29 @@ export class Game {
     }
     this.clock += dt;
     this.quests.update(dt);
+    // Weather cycle: clear -> cloudy -> rain -> clear.
+    this.weatherTimer -= dt;
+    if (this.weatherTimer <= 0) {
+      const order = ['clear', 'cloudy', 'rain'];
+      this.weather = order[(order.indexOf(this.weather) + 1) % 3];
+      this.weatherTimer = WEATHER_INTERVAL;
+      if (this.weather === 'rain') this.rainDrops = [];
+    }
+    // NPCs wander: slow drift around home, never into water, never far from home.
+    for (const n of NPCS) {
+      if (n.wt === undefined) { n.wt = 0; n.hx = n.x; n.hy = n.y; n.vx = 0; n.vy = 0; }
+      n.wt -= dt;
+      if (n.wt <= 0) {
+        n.wt = 1.5 + (Math.sin(n.x * 0.13) + 1) * 1.5;
+        const ang = Math.sin(n.x * 7.1 + n.y * 3.3 + this.clock * 0.35) * Math.PI;
+        n.vx = Math.cos(ang) * 24;
+        n.vy = Math.sin(ang) * 24;
+        if (Math.hypot(n.x + n.vx - n.hx, n.y + n.vy - n.hy) > 90) { n.vx *= -1; n.vy *= -1; }
+      }
+      const nx2 = n.x + n.vx * dt, ny2 = n.y + n.vy * dt;
+      if (this.world.biomeAt(nx2, ny2) !== 'water') { n.x = nx2; n.y = ny2; }
+      else { n.vx *= -1; n.vy *= -1; }
+    }
 
     if (move === null && this.input.tapped('m')) {
       this.screen = this.screen === SCREEN_MAP ? SCREEN_PLAY : SCREEN_MAP;
