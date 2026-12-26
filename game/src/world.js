@@ -99,7 +99,7 @@ export class World {
           else {
             const f = this.noise2(c + 40, r + 40);
             if (wx > 2500 && wy > 1350 && wy < 2200 && f > 0.35) biome = 'forest'; // east woods
-            else if (wx > 1200 && wx < 2100 && wy > 1450 && wy < 2250) biome = 'city'; // capital region
+            else if (wx > 1280 && wx < 1780 && wy > 1560 && wy < 2080) biome = 'city'; // capital region, compact around Foldspire
             else if (f > 0.62) biome = 'forest';
             else biome = 'grass';
           }
@@ -167,10 +167,21 @@ export class World {
         houses.push({
           x: v.x + (rng() - 0.5) * 360,
           y: v.y + (rng() - 0.5) * 300,
-          w: 46 + rng() * 30, h: 36 + rng() * 26,
+          w: 62 + rng() * 40, h: 46 + rng() * 34,
         });
       }
     }
-    return { trees, rocks, houses };
+    // Village props: market tents, baskets and street lamps cluster around the village
+    // centre so a village reads as a lived-in square instead of scattered dots.
+    const props = [];
+    for (const v of this.villages) {
+      const kinds = ['tent', 'lamp', 'basket', 'lamp', 'tent', 'basket'];
+      for (let i = 0; i < kinds.length; i++) {
+        const ang = (i / kinds.length) * Math.PI * 2 + (i % 2) * 0.7;
+        const rad = 110 + (i % 3) * 55;
+        props.push({ x: v.x + Math.cos(ang) * rad, y: v.y + Math.sin(ang) * rad * 0.7, kind: kinds[i], s: 0.9 + (i % 2) * 0.25 });
+      }
+    }
+    return { trees, rocks, houses, props };
   }
 }

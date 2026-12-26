@@ -27,22 +27,34 @@ const BIOME_FILL = {
   mountain: C.mountain, snow: C.snow, water: C.water,
 };
 
-/** Facet shading: alternate two tones per cell so the terrain reads as folded paper. */
+/** Facet shading: two gentle tones per cell so the terrain reads as folded paper. */
 const BIOME_FILL2 = {
-  grass: '#9cc978', forest: '#5a9d56', sand: '#f0dc9e', city: '#d5cdbd',
-  mountain: '#b6b0a8', snow: '#f8fbfd', water: '#5fa9d8',
+  grass: '#95c473', forest: '#569a53', sand: '#ecd69e', city: '#cfc7b6',
+  mountain: '#b1aaa2', snow: '#f4f8fa', water: '#5fa9d8',
 };
 
-/** A third tone per biome: deterministic per-cell jitter so big fields never look flat. */
+/** A third tone per biome: deterministic per-cell jitter so big fields never look flat.
+ *  Tones are kept close together — texture without a harsh checkerboard. */
 const BIOME_FILL3 = {
-  grass: '#a9d489', forest: '#68ad61', sand: '#f6e5b4', city: '#e0d8c9',
-  mountain: '#c2bcB4', snow: '#ffffff', water: '#6fb6e0',
+  grass: '#9cca7c', forest: '#63a75c', sand: '#f1dda8', city: '#d6cec0',
+  mountain: '#b9b3ab', snow: '#ffffff', water: '#6fb6e0',
+};
+
+const TONES = {
+  grass: [C.grass, BIOME_FILL2.grass, BIOME_FILL3.grass],
+  forest: [C.forest, BIOME_FILL2.forest, BIOME_FILL3.forest],
+  sand: [C.sand, BIOME_FILL2.sand, BIOME_FILL3.sand],
+  city: ['#ddd2b8', '#d6cbb0', '#e0d6bd'],
+  mountain: [C.mountain, BIOME_FILL2.mountain, BIOME_FILL3.mountain],
+  snow: [C.snow, BIOME_FILL2.snow, BIOME_FILL3.snow],
+  water: [C.water, BIOME_FILL2.water, BIOME_FILL3.water],
 };
 
 function fillFor(b, c, r) {
   const m = (c * 13 + r * 7) % 5;
-  if (m === 0) return BIOME_FILL3[b];
-  return (c + r) % 2 === 0 ? BIOME_FILL[b] : BIOME_FILL2[b];
+  const t = TONES[b];
+  if (m === 0) return t[2];
+  return m < 3 ? t[0] : t[1];
 }
 
 export class Renderer {
@@ -132,12 +144,16 @@ export class Renderer {
         if (land(1, 0)) ctx.fillRect(x, y + CELL - 5, CELL, 5);
       }
     }
+    // Dirt paths: soft tan strokes from Foldspire plaza to the villages and landmarks —
+    // drawn under everything so the ground has visible structure.
+    this.drawPaths(state);
     // Decorations, sorted with entities by y below.
     const drawables = [];
-    const { trees, rocks, houses } = state.world.decorations;
+    const { trees, rocks, houses, props } = state.world.decorations;
     for (const t of trees) if (inView(t.x, t.y, cam)) drawables.push({ y: t.y, kind: 'tree', o: t });
     for (const t of rocks) if (inView(t.x, t.y, cam)) drawables.push({ y: t.y, kind: 'rock', o: t });
     for (const h of houses) if (inView(h.x, h.y, cam)) drawables.push({ y: h.y, kind: 'house', o: h });
+    for (const p of props || []) if (inView(p.x, p.y, cam)) drawables.push({ y: p.y, kind: 'prop', o: p });
     for (const lm of LANDMARKS) drawables.push({ y: lm.y + 40, kind: 'landmark', o: lm });
     for (const n of NPCS) drawables.push({ y: n.y, kind: 'npc', o: n });
     for (const v of state.vehicles) drawables.push({ y: v.y, kind: 'vehicle', o: v });
@@ -238,6 +254,76 @@ export class Renderer {
     }
   }
 
+  /** Dirt roads: warm tan ribbons linking the tower plaza, villages and landmarks. */
+  drawPaths(state) {
+    const ctx = this.ctx, cam = state.camera;
+    const nodes = [
+      { x: 1450, y: 1750 }, // Foldspire Tower plaza
+      ...state.world.villages.map((v) => ({ x: v.x, y: v.y })),
+      ...LANDMARKS.map((lm) => ({ x: lm.x, y: lm.y })),
+    ];
+    const links = [[0, 1], [0, 2], [1, 2], [0, 3], [3, 4], [1, 5], [2, 6], [4, 7]];
+    ctx.lineCap = 'round';
+    for (const [a, b] of links) {
+      const A = nodes[a], B = nodes[b];
+      if (!A || !B) continue;
+      if (B.x + 200 < cam.x || B.x - 200 > cam.x + FIELD.width) continue;
+      if (B.y + 200 < cam.y || B.y - 200 > cam.y + FIELD.height) continue;
+      // Curve the road slightly with a perpendicular bow so it doesn't look ruler-straight.
+      const mx = (A.x + B.x) / 2 + (B.y - A.y) * 0.12, my = (A.y + B.y) / 2 - (B.x - A.x) * 0.12;
+      ctx.strokeStyle = 'rgba(214,186,138,0.75)';
+      ctx.lineWidth = 26;
+      ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.quadraticCurveTo(mx, my, B.x, B.y); ctx.stroke();
+      ctx.strokeStyle = 'rgba(229,203,156,0.6)';
+      ctx.lineWidth = 16;
+      ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.quadraticCurveTo(mx, my, B.x, B.y); ctx.stroke();
+    }
+    ctx.lineCap = 'butt';
+  }
+
+  draw_prop(p) {
+    const ctx = this.ctx, s = p.s;
+    if (p.kind === 'tent') {
+      // Market tent: striped folded canopy on posts.
+      shadow(ctx, p.x, p.y + 3, 34 * s, 9 * s, 0.15);
+      ctx.strokeStyle = '#8a6232'; ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(p.x - 26 * s, p.y); ctx.lineTo(p.x - 26 * s, p.y - 26 * s);
+      ctx.moveTo(p.x + 26 * s, p.y); ctx.lineTo(p.x + 26 * s, p.y - 26 * s);
+      ctx.stroke();
+      ctx.fillStyle = '#e2554b';
+      ctx.beginPath();
+      ctx.moveTo(p.x - 34 * s, p.y - 24 * s); ctx.lineTo(p.x, p.y - 44 * s); ctx.lineTo(p.x + 34 * s, p.y - 24 * s);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#fbf7ee';
+      ctx.beginPath();
+      ctx.moveTo(p.x - 34 * s, p.y - 24 * s); ctx.lineTo(p.x - 14 * s, p.y - 34 * s); ctx.lineTo(p.x - 6 * s, p.y - 24 * s);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#f2c94c';
+      ctx.beginPath();
+      ctx.moveTo(p.x + 14 * s, p.y - 24 * s); ctx.lineTo(p.x + 22 * s, p.y - 34 * s); ctx.lineTo(p.x + 34 * s, p.y - 24 * s);
+      ctx.closePath(); ctx.fill();
+    } else if (p.kind === 'lamp') {
+      // Street lamp: post with a warm glowing lantern head.
+      ctx.strokeStyle = '#4a4438'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x, p.y - 46 * s); ctx.stroke();
+      ctx.fillStyle = `rgba(255,214,120,${(0.55 + 0.2 * Math.sin(this.time * 2 + p.x)).toFixed(2)})`;
+      ctx.beginPath(); ctx.arc(p.x, p.y - 50 * s, 8 * s, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#4a4438'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(p.x, p.y - 50 * s, 8 * s, Math.PI, 0); ctx.stroke();
+    } else {
+      // Basket: a woven pot with rim.
+      shadow(ctx, p.x, p.y + 2, 12 * s, 4 * s, 0.12);
+      ctx.fillStyle = '#b58a4e';
+      ctx.beginPath();
+      ctx.moveTo(p.x - 11 * s, p.y); ctx.lineTo(p.x - 8 * s, p.y - 14 * s);
+      ctx.lineTo(p.x + 8 * s, p.y - 14 * s); ctx.lineTo(p.x + 11 * s, p.y);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#946f3a';
+      ctx.fillRect(p.x - 11 * s, p.y - 16 * s, 22 * s, 4 * s);
+    }
+  }
+
   draw_tree(t) {
     const ctx = this.ctx, s = 26 * t.s;
     shadow(ctx, t.x, t.y, s * 0.5, s * 0.16);
@@ -329,16 +415,51 @@ export class Renderer {
     ctx.save();
     ctx.translate(lm.x, lm.y);
     switch (lm.kind) {
-      case 'tower': { // Foldspire: a tall folded spire with a drifting beacon beam
+      case 'tower': { // Foldspire: a tall folded spire with lit windows and a drifting beacon beam
         shadow(ctx, 0, 6, 60, 18, 0.2);
+        // Long golden-hour shadow cast across the plaza toward the south-east.
+        const sunG = ctx.createLinearGradient(0, 0, 190, 60);
+        sunG.addColorStop(0, 'rgba(150,120,80,0.22)');
+        sunG.addColorStop(1, 'rgba(150,120,80,0)');
+        ctx.fillStyle = sunG;
+        ctx.beginPath();
+        ctx.moveTo(0, 0); ctx.lineTo(190, 56); ctx.lineTo(150, 96); ctx.lineTo(0, 30);
+        ctx.closePath(); ctx.fill();
+        // Wider stepped base: a stone plaza plinth under the spire.
+        ctx.fillStyle = '#cfc4aa';
+        ctx.fillRect(-52, -26, 104, 26);
+        ctx.fillStyle = '#bdb49c';
+        ctx.fillRect(-52, -26, 52, 26);
+        ctx.fillStyle = '#e2d8c0';
+        ctx.fillRect(-40, -44, 80, 20);
+        ctx.fillStyle = '#d0c6ac';
+        ctx.fillRect(-40, -44, 40, 20);
+        // The spire body.
         ctx.fillStyle = '#f5efe2';
         ctx.beginPath();
-        ctx.moveTo(0, -320); ctx.lineTo(40, -240); ctx.lineTo(26, 0);
-        ctx.lineTo(-26, 0); ctx.lineTo(-40, -240); ctx.closePath(); ctx.fill();
+        ctx.moveTo(0, -320); ctx.lineTo(40, -240); ctx.lineTo(26, -44);
+        ctx.lineTo(-26, -44); ctx.lineTo(-40, -240); ctx.closePath(); ctx.fill();
         ctx.fillStyle = '#ddd3bd';
         ctx.beginPath(); ctx.moveTo(0, -320); ctx.lineTo(40, -240); ctx.lineTo(0, -228); ctx.closePath(); ctx.fill();
-        ctx.fillStyle = '#cfc4aa';
-        ctx.beginPath(); ctx.moveTo(-26, -120); ctx.lineTo(26, -120); ctx.lineTo(26, -110); ctx.lineTo(-26, -110); ctx.closePath(); ctx.fill();
+        // Colour bands: warm accent creases ringing the spire as it folds upward.
+        for (const [y0, hh, col] of [[-250, 12, C.accent], [-160, 10, C.gold], [-90, 12, C.accent]]) {
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.moveTo(-40 + (320 + y0) * 0.062, y0);
+          ctx.lineTo(40 - (320 + y0) * 0.062, y0);
+          ctx.lineTo(40 - (320 + y0 + hh) * 0.062, y0 + hh);
+          ctx.lineTo(-40 + (320 + y0 + hh) * 0.062, y0 + hh);
+          ctx.closePath(); ctx.fill();
+        }
+        // Windows: two columns of lit paper creases, glowing warm at this hour.
+        const lit = 0.75 + 0.2 * Math.sin(this.time * 1.4);
+        for (const [wx, wy] of [[-14, -270], [10, -270], [-14, -215], [10, -215], [-14, -140], [10, -140], [-14, -95], [10, -95], [-13, -65], [11, -65]]) {
+          ctx.fillStyle = `rgba(255,205,110,${lit.toFixed(2)})`;
+          ctx.fillRect(wx, wy, 7, 12);
+          ctx.strokeStyle = 'rgba(43,43,51,0.55)';
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(wx, wy, 7, 12);
+        }
         ctx.fillStyle = C.accent;
         ctx.beginPath(); ctx.moveTo(0, -356); ctx.lineTo(13, -320); ctx.lineTo(-13, -320); ctx.closePath(); ctx.fill();
         // Beacon glow at the crown + a faint vertical light shaft.
@@ -744,8 +865,8 @@ export class Renderer {
     // We render the actual terrain + landmarks + NPCs at half scale through the camera.
     ctx.fillStyle = C.waterDeep;
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    const zoom = 0.62;
-    const cx = 1450, cy = 1750; // Foldspire Tower plaza
+    const zoom = 0.68;
+    const cx = 1450, cy = 1660; // Foldspire Tower plaza, framed high so the spire reads
     ctx.save();
     ctx.translate(FIELD.width / 2, FIELD.height / 2 - 60);
     ctx.scale(zoom, zoom);
@@ -785,9 +906,14 @@ export class Renderer {
         if (land(1, 0)) ctx.fillRect(x, y + CELL - 5, CELL, 5);
       }
     }
+    // Dirt paths first (under the scene), then trees, props, houses, NPCs.
+    this.drawPaths({ camera: { x: cx - half, y: cy - halfH }, world: state.world });
     // Trees near the plaza.
     for (const t of state.world.decorations.trees) {
       if (Math.abs(t.x - cx) < half && Math.abs(t.y - cy) < halfH) this.draw_tree(t);
+    }
+    for (const p of (state.world.decorations.props || [])) {
+      if (Math.abs(p.x - cx) < half && Math.abs(p.y - cy) < halfH) this.draw_prop(p);
     }
     for (const h of state.world.decorations.houses) {
       if (Math.abs(h.x - cx) < half && Math.abs(h.y - cy) < halfH) this.draw_house(h);
