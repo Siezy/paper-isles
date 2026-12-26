@@ -687,10 +687,12 @@ export class Renderer {
     }
     // Villages.
     ctx.font = `bold 14px ${FONT}`; ctx.textAlign = 'center';
+    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(251,247,238,0.9)';
     for (const v of state.world.villages) {
       const x = mx + v.x * sx, y = my + v.y * sy;
       ctx.fillStyle = C.ink;
       ctx.fillRect(x - 5, y - 5, 10, 10);
+      ctx.strokeText(v.name, x, y - 12);
       ctx.fillText(v.name, x, y - 12);
     }
     // Landmarks: icon dot + name.
@@ -702,7 +704,8 @@ export class Renderer {
       else if (lm.kind === 'shrine') { ctx.fillRect(x - 8, y - 4, 16, 8); ctx.fillRect(x - 2, y - 9, 4, 12); }
       else { ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.fill(); }
       ctx.fillStyle = C.ink;
-      ctx.fillText(lm.name, x, y + 24);
+      ctx.strokeText(lm.name, x, y + 26);
+      ctx.fillText(lm.name, x, y + 26);
     }
     // Route: player -> via -> target of the current quest, dashed gold.
     const q = state.quests.current();
