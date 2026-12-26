@@ -737,26 +737,68 @@ export class Renderer {
   drawTitle(state) {
     const ctx = this.ctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    // Teaser: the island seen small behind the title.
-    ctx.fillStyle = C.water;
+    // Cinematic teaser: the real world, golden-hour, seen from above Foldspire Village.
+    // We render the actual terrain + landmarks + NPCs at half scale through the camera.
+    ctx.fillStyle = C.waterDeep;
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    const mw = 900, mh = 640, mx = (FIELD.width - mw) / 2, my = 90;
-    const sx = mw / WORLD.width, sy = mh / WORLD.height;
+    const zoom = 0.62;
+    const cx = 1450, cy = 1750; // Foldspire Tower plaza
     ctx.save();
-    ctx.translate(mx, my);
-    ctx.scale(1, 1);
-    for (let r = 0; r < ROWS; r += 3) {
-      for (let c = 0; c < COLS; c += 3) {
+    ctx.translate(FIELD.width / 2, FIELD.height / 2 - 60);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-cx, -cy);
+    const half = FIELD.width / zoom / 2, halfH = FIELD.height / zoom / 2;
+    const c0 = Math.max(0, Math.floor((cx - half) / CELL)), r0 = Math.max(0, Math.floor((cy - halfH) / CELL));
+    const c1 = Math.min(COLS - 1, Math.ceil((cx + half) / CELL)), r1 = Math.min(ROWS - 1, Math.ceil((cy + halfH) / CELL));
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
         const b = state.world.terrain[r][c];
-        ctx.fillStyle = BIOME_FILL[b];
-        ctx.fillRect(c * CELL * sx, r * CELL * sy, CELL * 3 * sx + 1, CELL * 3 * sy + 1);
+        ctx.fillStyle = fillFor(b, c, r);
+        ctx.fillRect(c * CELL, r * CELL, CELL + 1, CELL + 1);
+        if (b === 'water' && (c * 7 + r * 13) % 9 === 0) {
+          ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 2;
+          const ph = (this.time * 30 + (c + r) * 5) % CELL;
+          ctx.beginPath();
+          ctx.moveTo(c * CELL, r * CELL + ph);
+          ctx.quadraticCurveTo(c * CELL + CELL / 2, r * CELL + ph - 6, c * CELL + CELL, r * CELL + ph);
+          ctx.stroke();
+        }
       }
     }
-    for (const lm of LANDMARKS) {
-      ctx.fillStyle = C.accent;
-      ctx.beginPath(); ctx.arc(lm.x * sx, lm.y * sy, 6, 0, Math.PI * 2); ctx.fill();
+    // Shoreline foam rim.
+    for (let r = Math.max(0, r0 - 1); r <= Math.min(ROWS - 1, r1 + 1); r++) {
+      for (let c = Math.max(0, c0 - 1); c <= Math.min(COLS - 1, c1 + 1); c++) {
+        if (state.world.terrain[r][c] !== 'water') continue;
+        const land = (dr, dc) => {
+          const rr = r + dr, cc = c + dc;
+          if (rr < 0 || cc < 0 || rr >= ROWS || cc >= COLS) return false;
+          return state.world.terrain[rr][cc] !== 'water';
+        };
+        ctx.fillStyle = 'rgba(255,255,255,0.3)';
+        const x = c * CELL, y = r * CELL;
+        if (land(0, -1)) ctx.fillRect(x, y, 5, CELL);
+        if (land(0, 1)) ctx.fillRect(x + CELL - 5, y, 5, CELL);
+        if (land(-1, 0)) ctx.fillRect(x, y, CELL, 5);
+        if (land(1, 0)) ctx.fillRect(x, y + CELL - 5, CELL, 5);
+      }
     }
+    // Trees near the plaza.
+    for (const t of state.world.decorations.trees) {
+      if (Math.abs(t.x - cx) < half && Math.abs(t.y - cy) < halfH) this.draw_tree(t);
+    }
+    for (const h of state.world.decorations.houses) {
+      if (Math.abs(h.x - cx) < half && Math.abs(h.y - cy) < halfH) this.draw_house(h);
+    }
+    for (const n of NPCS) if (Math.abs(n.x - cx) < half && Math.abs(n.y - cy) < halfH) this.draw_npc(n, state);
+    for (const lm of LANDMARKS) if (Math.abs(lm.x - cx) < half * 1.1 && Math.abs(lm.y - cy) < halfH * 1.1) this.draw_landmark(lm, state);
+    // The hero crane standing before the tower.
+    this.draw_player({ x: cx, y: cy + 130, facing: 1, mode: 'foot', walkPhase: 0 }, state);
     ctx.restore();
+    // Golden-hour warm wash over the teaser.
+    ctx.fillStyle = 'rgba(255,170,90,0.14)';
+    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    // Clouds drift over the title scene too.
+    this.drawAmbient({ camera: { x: cx - half, y: cy - halfH } });
     // Title banner.
     ctx.fillStyle = 'rgba(43,43,51,0.88)';
     ctx.fillRect(FIELD.width / 2 - 380, 40, 760, 130);
